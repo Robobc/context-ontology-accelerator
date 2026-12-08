@@ -131,6 +131,11 @@ class StrategyResult:
     # tier2/ontop/vkg_translator.py): Ontop's no-mapping placeholder, which answers
     # nothing. Set by the Ontop strategy only (see ``is_degenerate_result``).
     no_table: bool = False
+    # True when ``sql`` was authorized but not run (``StrategyContext.preview``):
+    # ``rows`` is empty because nothing was read, not because nothing matched.
+    preview: bool = False
+    # SQL dialect ``sql`` is written in. Set on a preview, where the caller runs it.
+    dialect: str = ""
 
 
 @dataclass(frozen=True)
@@ -168,6 +173,10 @@ class StrategyContext:
     # user can act on (see classify_engine_error). The tier records it on the
     # all-failed path so the UI can say why no structured answer came back.
     last_failure_category: FailureCategory | None = None
+    # True for ``execute: false`` on a pinned Tier 2. A strategy that supports it
+    # authorizes its first statement and returns it without running anything.
+    # Set only by ``StructuredQueryTier.preview``.
+    preview: bool = False
 
 
 def name_catalog(options: dict[str, Any]) -> bool:
@@ -458,6 +467,21 @@ class StructuredQueryTier:
         if option == StrategyOption.BEST:
             return await self._resolve_parallel(query, namespace, context, strategies)
         return await self._resolve_sequential(query, namespace, context, strategies, tier3_follows=tier3_follows)
+
+    async def preview(
+        self, query: str, namespace: str, context: StrategyContext
+    ) -> StrategyResult | StrategyDeclined | None:
+        """Return the first statement NL→SQL would run, authorized but not run.
+
+        Only NL→SQL is asked, because it is the one strategy that stops before
+        execution. No other strategy is tried and no result is rejected for being
+        empty, so a preview never falls through to a strategy that executes.
+        """
+        context.preview = True
+        for strategy in self._strategies:
+            if strategy.name == StrategyOption.NL_TO_SQL:
+                return await strategy.resolve(query, namespace, context)
+        return None
 
     def _strategies_for(
         self, option: str, structured_backends: frozenset[StructuredBackend] | None = None

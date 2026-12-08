@@ -40,10 +40,18 @@ rejected with `400`, and other members inside `options` are ignored.
 
 Options:
 - `execute` — set `false` for a preview of a structured metric call or a question
-  pinned to Tier 1. A structured call uses CompileMetrics with the caller’s token.
+  pinned to Tier 1 or Tier 2. A structured call uses CompileMetrics with the caller’s token.
   Previews return no rows and set `metadata.preview` to `"first-generated"`.
   With `includeDebugInfo`, `viewSource` permits the SQL artifact and `viewOntology`
-  permits the SPARQL artifact. Other tiers keep their existing execution behavior.
+  permits the SPARQL artifact. A Tier 2 preview (`tierOverride: 2`) returns the first
+  SQL the model wrote, after the same firewall and grant checks as execution, so a
+  caller refused the query is refused its preview. With the SQL it returns
+  `metadata.dialect`, `metadata.dataSourceId` and `metadata.tables`. It asks NL-to-SQL
+  only, skips the vote and the correction shot (both need executed rows), and never
+  falls through to another strategy or to Tier 3: when no statement can be returned,
+  `metadata.previewReason` says why. The checks made on the statement sent to the
+  engine do not run, because nothing is sent. Tier 3 and requests with no tier pin
+  keep their existing execution behavior.
 - `tierOverride` — force a specific resolution tier (integer 1–3)
 - `mode` — an omitted mode or `standard` lets serve route the request
   automatically; `deep-reasoning` pins the Deep Reasoning loop and bypasses the

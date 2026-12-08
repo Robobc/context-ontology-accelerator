@@ -710,6 +710,12 @@ class NLtoSQLStrategy:
             tool_used="bedrock",
         )
 
+        if context.preview:
+            # First generated statement only, authorized and qualified as shot 1
+            # would be, then returned instead of run. No vote and no correction:
+            # both need executed rows.
+            return await self._preview_statement(nl_to_sql_result, namespace, context, governed_execution, dialect)
+
         if not self._query_executor:
             # Firewall-check the SQL so an unsafe/denied first shot is still
             # surfaced, then skip (no executor configured — e.g. Tier-3 reuse).
@@ -1000,6 +1006,52 @@ class NLtoSQLStrategy:
         # or a verified/exhausted empty — returns inside the loop). Return any
         # clean empty result we saw; otherwise None so the next strategy can try.
         return empty_fallback
+
+    async def _preview_statement(
+        self,
+        nl_result: NLtoSQLResult,
+        namespace: str,
+        context: StrategyContext,
+        governed: bool,
+        dialect: str,
+    ) -> StrategyResult | None:
+        """Authorize and qualify the first generated statement, and return it unexecuted.
+
+        Runs the same gate as an execution shot: the guardrail-mask check, the SQL
+        firewall, Cedar and table qualification. A policy denial raises
+        AccessDeniedError and an unattributable table raises AmbiguousReferenceError,
+        as they do before execution. Returns None when the statement is unsafe or
+        filters on a masked value, so no statement reaches the caller.
+
+        The engine-side checks on the text actually sent (see ``clients/sent_text.py``)
+        do not run, because nothing is sent.
+        """
+        trace = context.trace
+        data_source_id = nl_result.data_source_id or context.options.get("dataSourceId", "")
+        fw_result = self._gate_statement(nl_result.sql, context.profile, namespace, trace)
+        if fw_result is None:
+            return None
+        prepared = await self._prepare_shot(
+            fw_result.authorized_sql, nl_result, namespace, context, data_source_id, governed
+        )
+        if prepared is None:
+            return None
+        trace.record(StepId.T2_SQL_EXECUTE, "skipped", 0, detail="preview: statement returned without execution")
+        return StrategyResult(
+            sql=prepared.sql,
+            rows=[],
+            columns=[],
+            confidence=nl_result.confidence,
+            strategy_name=StrategyOption.NL_TO_SQL,
+            trace_steps=nl_result.trace_steps,
+            retrieved_tables=nl_result.retrieved_tables,
+            expanded_tables=nl_result.expanded_tables,
+            data_source_id=nl_result.data_source_id or "",
+            preview=True,
+            # A sealed governed plan carries its engine's dialect; otherwise the
+            # dialect the writer was asked for.
+            dialect=getattr(prepared, "dialect", "") or dialect,
+        )
 
     async def _zero_row_correction_feedback(
         self,

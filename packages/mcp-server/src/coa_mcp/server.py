@@ -828,8 +828,9 @@ async def query(
         query: Natural-language question (e.g., "What is monthly revenue by region?").
         namespaceId: The namespace to query against.
         execute: Set to ``False`` with ``tierOverride=1`` to preview a metric
-            query. With ``includeDebugInfo``, callers with schema access can
-            see the generated SQL or SPARQL.
+            query, or with ``tierOverride=2`` to preview the SQL the model
+            writes for the question. Nothing is run. With ``includeDebugInfo``,
+            callers with schema access can see the generated SQL or SPARQL.
         tierOverride: Pin resolution to a specific tier (1, 2, or 3), bypassing
             automatic routing. Omit for auto.
         mode: Execution mode — ``standard`` (single-shot) or ``deep-reasoning``

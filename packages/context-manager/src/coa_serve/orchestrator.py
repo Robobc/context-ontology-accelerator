@@ -107,7 +107,7 @@ from .models import (
 )
 from .models import QueryResult as ApiQueryResult
 from .namespace_language import current_label_preference
-from .query_preview import is_tier1_metric_preview, preview_response
+from .query_preview import is_tier1_metric_preview, is_tier2_sql_preview, preview_response
 from .response_assembler import ResponseAssembler
 from .role_resolver import metric_allowed as _metric_allowed
 from .schema_visibility import (
@@ -132,6 +132,7 @@ from .tier2.strategy import (
     EMPTY_RESULT_CONFIDENCE_FLOOR,
     NOT_ANSWERABLE_FIELD,
     StrategyContext,
+    StrategyDeclined,
     StrategyOption,
     StrategyResult,
     StructuredQueryTier,
@@ -986,6 +987,8 @@ class Orchestrator:
         if is_tier1_metric_preview(options):
             response, _ = await self._preview_tier1(request, gating, trace, authorization, deadline)
             return response or preview_response(1, trace, reason="Tier 1 generated no statement.")
+        if is_tier2_sql_preview(options):
+            return await self._preview_tier2(request, gating, trace, deadline)
 
         tier2_sparql: str | None = None
         metric_definitions: list[dict] | None = None
@@ -3348,6 +3351,60 @@ class Orchestrator:
                 return response, declined or graph.declined
         response, declined = await self._preview_legacy(request, trace, deadline)
         return response, declined or graph.declined
+
+    # The strategies a Tier-2 preview may be asked for. NL→SQL is the only one
+    # that stops before execution; the two chains below start with it.
+    _PREVIEWABLE_STRATEGIES = frozenset({StrategyOption.NL_TO_SQL, StrategyOption.NL_TO_SQL_FIRST})
+
+    async def _preview_tier2(
+        self, request: InvokeRequest, gating: TierGating, trace: TraceCollector, deadline: Deadline | None
+    ) -> InvokeResponse:
+        """Return the first model-written SQL for a pinned Tier 2, authorized but never run.
+
+        The statement passes the guardrail-mask check, the SQL firewall, Cedar and
+        table qualification, as the first execution shot does, so a caller denied
+        the query is denied its preview with the same error. Only NL→SQL is asked:
+        a preview that yields no statement says why and stops. It never falls
+        through to another strategy or to Tier 3, both of which read data.
+
+        The SQL and what it names (dialect, source, tables) are returned only to a
+        caller who may see the source schema, as for a Tier-1 preview.
+        """
+        options, namespace, profile = request.options, request.namespace, request.profile
+        if gating.skip_tier2:
+            return preview_response(2, trace, reason="The namespace has no source that Tier 2 can query.")
+        explicit = self._explicit_strategy(options)
+        if explicit is not None and explicit not in self._PREVIEWABLE_STRATEGIES:
+            return preview_response(2, trace, reason="Only the NL-to-SQL strategy can be previewed.")
+        embedding = await self._embed_query(request.query, 2, trace)
+        context = StrategyContext(
+            embedding=embedding,
+            profile=profile,
+            options=options,
+            trace=trace,
+            model_id=options.get("modelId"),
+            deadline=deadline,
+        )
+        result = await self._structured_query_tier.preview(request.query, namespace, context)
+        if isinstance(result, StrategyDeclined):
+            return preview_response(2, trace, reason="The schema cannot answer the question.")
+        if result is None or not result.preview:
+            # ``not result.preview`` cannot happen with the shipped strategies. It is
+            # checked so a strategy that ignored the flag never has its rows returned.
+            return preview_response(2, trace, reason="Tier 2 generated no statement.")
+        if not self._resolve_include_sql(options, namespace, profile):
+            return preview_response(2, trace, confidence=result.confidence)
+        return preview_response(
+            2,
+            trace,
+            sql=result.sql,
+            confidence=result.confidence,
+            extra={
+                "dialect": result.dialect,
+                "dataSourceId": result.data_source_id,
+                "tables": tables_visible_to(SQLFirewall.referenced_tables(result.sql), profile),
+            },
+        )
 
     async def _preview_mixed_catalog(
         self,
