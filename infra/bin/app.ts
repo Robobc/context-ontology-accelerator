@@ -359,6 +359,9 @@ async function deploy(): Promise<void> {
         docSignalStandoutMargin: config.docSignalStandoutMargin,
         bedrockEmbedModelId: config.bedrockEmbedModelId,
         allowedOverrideModels: config.allowedOverrideModels,
+        generationBackend: config.generationBackend,
+        portkeyBaseUrl: config.portkeyBaseUrl,
+        portkeySecretArn: config.portkeySecretArn,
         alarmAction,
         // Serve-only keeps the metric Lambda as the query consumer.
         publishQueryConsumerRole: playground,

@@ -207,4 +207,13 @@ export interface SsmConfig {
   /** Model IDs allowed for per-request override via options.modelId.
    *  Omitted or empty allows any well-formed model in dev and only the query model elsewhere. */
   readonly allowedOverrideModels?: string[];
+
+  /** Serve text generation backend; "portkey" sends it to a Portkey gateway. Default "bedrock". */
+  readonly generationBackend?: "bedrock" | "portkey";
+
+  /** Portkey API base URL (https), with generationBackend "portkey". */
+  readonly portkeyBaseUrl?: string;
+
+  /** Complete ARN of the secret holding the Portkey API key, with generationBackend "portkey". */
+  readonly portkeySecretArn?: string;
 }

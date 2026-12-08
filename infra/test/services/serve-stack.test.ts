@@ -2156,3 +2156,55 @@ describe("ServeStack - Tier 1 LLM matcher switch", () => {
     },
   );
 });
+
+describe("ServeStack - Portkey generation backend", () => {
+  const secretArn =
+    "arn:aws:secretsmanager:eu-central-1:123456789012:secret:coa/portkey-AbCdEf";
+  const portkeyProps = {
+    generationBackend: "portkey" as const,
+    portkeyBaseUrl: "https://portkey.example/v1",
+    portkeySecretArn: secretArn,
+  };
+
+  it("emits the Portkey settings and lets the runtime role read only that secret", () => {
+    const template = createStack({}, portkeyProps);
+    template.hasResourceProperties("AWS::BedrockAgentCore::Runtime", {
+      EnvironmentVariables: Match.objectLike({
+        GENERATION_BACKEND: "portkey",
+        PORTKEY_BASE_URL: "https://portkey.example/v1",
+        PORTKEY_SECRET_ARN: secretArn,
+      }),
+    });
+    template.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: Match.arrayWith(["secretsmanager:GetSecretValue"]),
+            Resource: secretArn,
+          }),
+        ]),
+      },
+    });
+  });
+
+  it("emits nothing Portkey by default", () => {
+    const env = Object.values(
+      createStack().findResources("AWS::BedrockAgentCore::Runtime"),
+    )[0].Properties.EnvironmentVariables;
+    expect(
+      Object.keys(env).filter((k) => /PORTKEY|GENERATION_BACKEND/.test(k)),
+    ).toEqual([]);
+  });
+
+  it("refuses to synth without an https base URL or a secret ARN", () => {
+    expect(() =>
+      createStack(
+        {},
+        { ...portkeyProps, portkeyBaseUrl: "http://portkey.example" },
+      ),
+    ).toThrow(/https/);
+    expect(() =>
+      createStack({}, { ...portkeyProps, portkeySecretArn: undefined }),
+    ).toThrow(/portkeySecretArn/);
+  });
+});

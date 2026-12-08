@@ -963,6 +963,38 @@ SCL_LAMBDA_RESERVED_CONCURRENCY=0 make deploy-dev
 
 The value must be a non-negative integer; CDK fails synth otherwise. `0` (or unset via context) omits the reservation entirely — the functions then draw from the shared unreserved pool with no dedicated guarantee or cap, which is fine for a single-tenant evaluation. On a direct `cdk deploy`, pass it as context instead — `--context lambda_reserved_concurrency=0`, or set it in the `context` block of `infra/cdk.json`.
 
+#### Query generation through a Portkey gateway
+
+Serve's query generation can go to a [Portkey](https://portkey.ai/docs) gateway instead of Bedrock Converse:
+
+```json
+{
+  "generationBackend": "portkey",
+  "portkeyBaseUrl": "https://api.portkey.ai/v1",
+  "portkeySecretArn": "arn:aws:secretsmanager:<region>:<account>:secret:<name>-AbCdEf"
+}
+```
+
+- **What moves.** Every call serve makes through its LLM client: the query router, the
+  Tier-1 LLM matcher, Tier-2 NL-to-SQL and NL-to-SPARQL, Tier-3 planning and synthesis, and
+  SHACL explanations. They go to Portkey's OpenAI-compatible `/chat/completions`.
+- **What stays on Bedrock.** Embeddings, and guardrails: serve screens the untrusted input
+  with `ApplyGuardrail` before the request leaves and screens the answer before it returns,
+  with the same fail-closed verdict as the Converse path. Streamed answers are buffered
+  until screened. The Deep Reasoning SQL agent and GraphRAG lexical retrieval still call
+  Bedrock directly.
+- **Model IDs.** `bedrockLlmModelId`, `bedrockRouterModelId` and the Tier-1 matcher model are
+  sent as Portkey's `model`. With a Bedrock provider in Portkey these are the Bedrock IDs.
+- **The secret.** A plain API key, or JSON `{"apiKey", "provider", "virtualKey", "configId"}`;
+  `provider` and `configId` become the `x-portkey-provider` and `x-portkey-config` headers.
+  Serve's runtime role gets `secretsmanager:GetSecretValue` on that ARN only. A secret
+  encrypted with a customer-managed key also needs `kms:Decrypt` for that role. A 401 makes
+  serve read the secret again once, so a rotated key is picked up without a restart.
+- **Network.** Serve reaches the gateway over its existing HTTPS egress, so the VPC needs a
+  route to the internet (or to a private Portkey endpoint).
+- `effort`, `thinking` and prompt caching have no OpenAI-compatible equivalent and are not sent.
+  Retries and fallbacks are the gateway's (a Portkey config), not serve's.
+
 #### Guardrail safeguard tier
 
 Both Bedrock guardrails (`<prefix>-<env>-guardrail` for user queries and `<prefix>-<env>-retrieval-guardrail` for ingested documents and retrieved chunks) run on the **Classic** tier by default. Classic content filters support English, French and Spanish only, so prompt injection written in another language, Japanese for example, is not detected. The same limit applies to the denied topics. The "System internals disclosure" topic, which blocks requests for the assistant's system prompt, screens requests only, and on Classic neither it nor the prompt-attack filter supports Japanese, so a request for the prompt written in Japanese is not reliably blocked. If your users or documents are in another language, switch both guardrails to the **Standard** tier, which has [broader language support](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-tiers.html). For a deployment whose namespaces are in Japanese, we recommend Standard. The retrieval guardrail also screens what the Ontology designer's assistant reads, a steward's message included (see [Asking the assistant](ontologies.md#asking-the-assistant)), so on Classic a prompt attack written to the assistant in Japanese is not detected either.

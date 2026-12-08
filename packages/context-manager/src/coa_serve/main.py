@@ -362,7 +362,20 @@ async def _ensure_initialized():
         neptune_client = NeptuneGraphClient(endpoint=config.neptune_endpoint)
         _metric_grant_graph = neptune_client
         opensearch_client = OpenSearchVectorClient(endpoint=config.opensearch_endpoint)
-        bedrock_client = BedrockLLMClient(model_id=config.bedrock_model_id, region=config.bedrock_region)
+        if config.generation_backend == "portkey":
+            from .clients.portkey import PortkeyLLMClient
+
+            bedrock_client = PortkeyLLMClient(
+                base_url=config.portkey_base_url,
+                secret_arn=config.portkey_secret_arn or None,
+                api_key=os.environ.get("PORTKEY_API_KEY", "").strip() or None,
+                provider=os.environ.get("PORTKEY_PROVIDER", "").strip() or None,
+                portkey_config=os.environ.get("PORTKEY_CONFIG", "").strip() or None,
+                model_id=config.bedrock_model_id,
+                region=config.bedrock_region,
+            )
+        else:
+            bedrock_client = BedrockLLMClient(model_id=config.bedrock_model_id, region=config.bedrock_region)
         # Imports llama-index (about 1s): off the event loop, and a broken install fails init.
         await asyncio.to_thread(bedrock_client.prime)
         # VKG endpoint used as template: "://vkg." is replaced with "://vkg-{ns}." per request

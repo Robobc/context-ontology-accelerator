@@ -129,6 +129,8 @@ SITES = {
     "agents/sql_agent.py": (2, "sql_agent"),
     # role_screener: ApplyGuardrail on the dedicated Bedrock role, not a model path.
     "clients/bedrock.py": (3, "llm, query_embedding, not a model path: guardrail screener"),
+    # GENERATION_BACKEND=portkey screens with ApplyGuardrail on the dedicated role; generation goes to Portkey.
+    "clients/portkey.py": (1, "not a model path: guardrail screening for the Portkey backend"),
     "lexical/baseline_retriever.py": (2, "lexical, lexical_factory"),
     # main's LLM-usage patch reads and replaces BedrockConverse's methods; it builds no client: not a model path.
     "lexical/graphrag_patches.py": (2, "not a model path: patches BedrockConverse.chat to count usage"),

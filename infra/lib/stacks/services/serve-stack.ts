@@ -9,6 +9,7 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as opensearchserverless from "aws-cdk-lib/aws-opensearchserverless";
+import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as ssm from "aws-cdk-lib/aws-ssm";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
 import { Construct, Node } from "constructs";
@@ -151,6 +152,19 @@ export interface ServeStackProps extends cdk.StackProps {
 
   /** Explicit per-request model overrides. Without a list, dev allows any model and other environments allow the query model. */
   readonly allowedOverrideModels?: string[];
+
+  /** Where serve's text generation goes: Bedrock Converse (default) or a Portkey
+   *  gateway. With "portkey", embeddings and guardrails stay on Bedrock and the
+   *  model IDs above are the names Portkey routes. */
+  readonly generationBackend?: "bedrock" | "portkey";
+
+  /** Portkey API base URL (https), required with generationBackend "portkey". */
+  readonly portkeyBaseUrl?: string;
+
+  /** Complete ARN of the Secrets Manager secret holding the Portkey API key, as a
+   *  string or JSON {"apiKey", "provider"?, "virtualKey"?, "configId"?}. Required
+   *  with generationBackend "portkey". */
+  readonly portkeySecretArn?: string;
 
   /** OE alarm action strategy (SNS/chatbot routing). */
   readonly alarmAction?: IAlarmActionStrategy;
@@ -685,6 +699,17 @@ export class ServeStack extends SCLStack {
         );
       }
 
+      const portkey = props.generationBackend === "portkey";
+      if (portkey && !props.portkeyBaseUrl?.startsWith("https://")) {
+        throw new Error(
+          'generationBackend "portkey" needs portkeyBaseUrl, an https:// URL',
+        );
+      }
+      if (portkey && !props.portkeySecretArn?.startsWith("arn:")) {
+        throw new Error(
+          'generationBackend "portkey" needs portkeySecretArn, the secret\'s complete ARN',
+        );
+      }
       const queryModel =
         props.bedrockLlmModelId ?? DEFAULT_BEDROCK_LLM_MODEL_ID;
       const routerModel =
@@ -994,6 +1019,11 @@ export class ServeStack extends SCLStack {
           // The router's intent-classifier model, run before any tier. Always emitted
           // so the effective router model is visible in the template.
           ROUTER_MODEL_ID: routerModel,
+          ...(portkey && {
+            GENERATION_BACKEND: "portkey",
+            PORTKEY_BASE_URL: props.portkeyBaseUrl!,
+            PORTKEY_SECRET_ARN: props.portkeySecretArn!,
+          }),
           // Document-search relevance threshold. Always emitted so the
           // effective value is visible in the template.
           DOC_SIGNAL_MIN_SCORE: String(
@@ -1093,6 +1123,14 @@ export class ServeStack extends SCLStack {
       // full InvokeAgentRuntime URL at runtime using the ARN + region.
       this.queryEndpoint = runtime.agentRuntimeArn;
       this.runtimeRole = runtime.role;
+      if (portkey) {
+        // Serve reads the Portkey key with its runtime role (not the Bedrock role).
+        secretsmanager.Secret.fromSecretCompleteArn(
+          this,
+          "PortkeySecret",
+          props.portkeySecretArn!,
+        ).grantRead(runtime.role);
+      }
       this.memoryArn = memory.memoryArn;
 
       // ── Add service-specific IAM policies to the L2's auto-created role ──

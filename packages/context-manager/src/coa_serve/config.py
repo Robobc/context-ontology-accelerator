@@ -266,6 +266,14 @@ class ServiceConfig:
     # ``dr_validation_disabled`` skip is recorded. Env: SHACL_DR_VALIDATION_ENABLED
     # (default true; CDK context shacl_dr_validation_enabled).
     shacl_dr_validation_enabled: bool = True
+    # generation_backend — where serve's text generation goes: "bedrock" (Converse) or
+    # "portkey" (a Portkey gateway; embeddings and guardrails stay on Bedrock). Env:
+    # GENERATION_BACKEND. With "portkey", PORTKEY_BASE_URL (https) and PORTKEY_SECRET_ARN
+    # (or PORTKEY_API_KEY for a local run) are required; PORTKEY_PROVIDER and
+    # PORTKEY_CONFIG are optional headers. The *_MODEL_ID values are then Portkey model names.
+    generation_backend: Literal["bedrock", "portkey"] = "bedrock"
+    portkey_base_url: str = ""
+    portkey_secret_arn: str = ""
 
 
 def env_with_legacy_name(name: str, default: str = "") -> str:
@@ -665,7 +673,29 @@ def load_config() -> ServiceConfig:
         shacl_executor_workers=shacl_executor_workers,
         shacl_graph_validation_enabled=shacl_graph_validation_enabled,
         shacl_dr_validation_enabled=shacl_dr_validation_enabled,
+        **_generation_backend(),
     )
+
+
+def _generation_backend() -> dict[str, str]:
+    """Read GENERATION_BACKEND and its Portkey settings; an incomplete Portkey setup refuses to start.
+
+    Unlike other choices, an unknown value is not defaulted to Bedrock: a deployment
+    that must route generation through a gateway must not silently call Bedrock.
+    """
+    backend = os.environ.get("GENERATION_BACKEND", "").strip().lower() or "bedrock"
+    if backend not in ("bedrock", "portkey"):
+        raise ConfigurationError(f"GENERATION_BACKEND must be 'bedrock' or 'portkey', got {backend!r}")
+    base_url = os.environ.get("PORTKEY_BASE_URL", "").strip()
+    secret_arn = os.environ.get("PORTKEY_SECRET_ARN", "").strip()
+    if backend == "portkey":
+        if not base_url.startswith("https://"):
+            raise ConfigurationError("PORTKEY_BASE_URL must be an https:// URL when GENERATION_BACKEND=portkey")
+        if not secret_arn and not os.environ.get("PORTKEY_API_KEY", "").strip():
+            raise ConfigurationError(
+                "PORTKEY_SECRET_ARN (or PORTKEY_API_KEY) is required when GENERATION_BACKEND=portkey"
+            )
+    return {"generation_backend": backend, "portkey_base_url": base_url, "portkey_secret_arn": secret_arn}
 
 
 class ConfigurationError(Exception):
