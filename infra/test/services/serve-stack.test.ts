@@ -2164,6 +2164,7 @@ describe("ServeStack - Portkey generation backend", () => {
     generationBackend: "portkey" as const,
     portkeyBaseUrl: "https://portkey.example/v1",
     portkeySecretArn: secretArn,
+    portkeyProvider: "@bedrock-eu",
   };
 
   it("emits the Portkey settings and lets the runtime role read only that secret", () => {
@@ -2173,6 +2174,7 @@ describe("ServeStack - Portkey generation backend", () => {
         GENERATION_BACKEND: "portkey",
         PORTKEY_BASE_URL: "https://portkey.example/v1",
         PORTKEY_SECRET_ARN: secretArn,
+        PORTKEY_PROVIDER: "@bedrock-eu",
       }),
     });
     template.hasResourceProperties("AWS::IAM::Policy", {

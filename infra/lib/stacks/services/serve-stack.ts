@@ -166,6 +166,11 @@ export interface ServeStackProps extends cdk.StackProps {
    *  with generationBackend "portkey". */
   readonly portkeySecretArn?: string;
 
+  /** Portkey model-catalog provider slug (for example "@my-bedrock"), sent as
+   *  x-portkey-provider so the model IDs stay plain Bedrock IDs. Optional; the
+   *  secret may carry it as "provider" instead. */
+  readonly portkeyProvider?: string;
+
   /** OE alarm action strategy (SNS/chatbot routing). */
   readonly alarmAction?: IAlarmActionStrategy;
   /**
@@ -1023,6 +1028,9 @@ export class ServeStack extends SCLStack {
             GENERATION_BACKEND: "portkey",
             PORTKEY_BASE_URL: props.portkeyBaseUrl!,
             PORTKEY_SECRET_ARN: props.portkeySecretArn!,
+            ...(props.portkeyProvider && {
+              PORTKEY_PROVIDER: props.portkeyProvider,
+            }),
           }),
           // Document-search relevance threshold. Always emitted so the
           // effective value is visible in the template.

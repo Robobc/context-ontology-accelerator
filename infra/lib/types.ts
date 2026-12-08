@@ -216,4 +216,7 @@ export interface SsmConfig {
 
   /** Complete ARN of the secret holding the Portkey API key, with generationBackend "portkey". */
   readonly portkeySecretArn?: string;
+
+  /** Portkey provider slug sent as x-portkey-provider, with generationBackend "portkey". */
+  readonly portkeyProvider?: string;
 }

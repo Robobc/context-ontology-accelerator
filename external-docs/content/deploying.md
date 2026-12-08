@@ -971,7 +971,8 @@ Serve's query generation can go to a [Portkey](https://portkey.ai/docs) gateway 
 {
   "generationBackend": "portkey",
   "portkeyBaseUrl": "https://api.portkey.ai/v1",
-  "portkeySecretArn": "arn:aws:secretsmanager:<region>:<account>:secret:<name>-AbCdEf"
+  "portkeySecretArn": "arn:aws:secretsmanager:<region>:<account>:secret:<name>-AbCdEf",
+  "portkeyProvider": "@my-bedrock-provider"
 }
 ```
 
@@ -984,7 +985,9 @@ Serve's query generation can go to a [Portkey](https://portkey.ai/docs) gateway 
   until screened. The Deep Reasoning SQL agent and GraphRAG lexical retrieval still call
   Bedrock directly.
 - **Model IDs.** `bedrockLlmModelId`, `bedrockRouterModelId` and the Tier-1 matcher model are
-  sent as Portkey's `model`. With a Bedrock provider in Portkey these are the Bedrock IDs.
+  sent as Portkey's `model`. With a Bedrock provider in Portkey these are the Bedrock IDs;
+  `portkeyProvider` (sent as `x-portkey-provider`) names that provider, so the IDs need no
+  `@provider/` prefix.
 - **The secret.** A plain API key, or JSON `{"apiKey", "provider", "virtualKey", "configId"}`;
   `provider` and `configId` become the `x-portkey-provider` and `x-portkey-config` headers.
   Serve's runtime role gets `secretsmanager:GetSecretValue` on that ARN only. A secret

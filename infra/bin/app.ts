@@ -362,6 +362,7 @@ async function deploy(): Promise<void> {
         generationBackend: config.generationBackend,
         portkeyBaseUrl: config.portkeyBaseUrl,
         portkeySecretArn: config.portkeySecretArn,
+        portkeyProvider: config.portkeyProvider,
         alarmAction,
         // Serve-only keeps the metric Lambda as the query consumer.
         publishQueryConsumerRole: playground,
