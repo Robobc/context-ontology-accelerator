@@ -830,7 +830,9 @@ async def query(
         execute: Set to ``False`` with ``tierOverride=1`` to preview a metric
             query, or with ``tierOverride=2`` to preview the SQL the model
             writes for the question. Nothing is run. With ``includeDebugInfo``,
-            callers with schema access can see the generated SQL or SPARQL.
+            callers with schema access can see the generated SQL or SPARQL; for
+            a single Databricks source, ``metadata.nativeTranspile.sql`` is the
+            same statement in Databricks SQL, to run on the warehouse.
         tierOverride: Pin resolution to a specific tier (1, 2, or 3), bypassing
             automatic routing. Omit for auto.
         mode: Execution mode — ``standard`` (single-shot) or ``deep-reasoning``

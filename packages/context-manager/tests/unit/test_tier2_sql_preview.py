@@ -5,6 +5,8 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import sqlglot
+from coa_serve.clients.sources_registry import SourcesRegistry
 from coa_serve.exceptions import AccessDeniedError
 from coa_serve.models import InvokeRequest
 from coa_serve.orchestrator import Orchestrator
@@ -21,7 +23,7 @@ SQL = "SELECT id FROM orders"
 PREVIEW = {"execute": False, "tierOverride": 2, "includeDebugInfo": True}
 
 
-def harness(*, generated: NLtoSQLResult | None = None, view_schema: bool = True):
+def harness(*, generated: NLtoSQLResult | None = None, view_schema: bool = True, sources=None):
     """An orchestrator over the real NL→SQL strategy and firewall; only the model and the engine are mocked."""
     generator = AsyncMock()
     generator.generate.return_value = generated or NLtoSQLResult(sql=SQL, confidence=0.9, data_source_id="sales")
@@ -30,7 +32,7 @@ def harness(*, generated: NLtoSQLResult | None = None, view_schema: bool = True)
     authorizer = MagicMock(wraps=NullCedarAuthorizer())
     authorizer.can_view_source.return_value = view_schema
     firewall = SQLFirewall(cedar_authorizer=authorizer)
-    nl_to_sql = NLtoSQLStrategy(generator, firewall, executor, max_shots=2)
+    nl_to_sql = NLtoSQLStrategy(generator, firewall, executor, max_shots=2, sources_registry=sources)
     # A second strategy that would read data if a preview ever fell through to it.
     ontop = MagicMock()
     ontop.name = StrategyOption.ONTOP
@@ -69,6 +71,8 @@ async def test_preview_returns_the_authorized_statement_and_reads_nothing(flag):
         "dialect": "trino",
         "dataSourceId": "sales",
         "tables": ["orders"],
+        # No table-to-source routing in this harness, so no native form is claimed.
+        "nativeTranspile": {"applied": False, "reason": "incomplete_routing"},
     }
     generator.generate.assert_awaited_once()
     nothing_read()
@@ -145,3 +149,99 @@ async def test_preview_skips_the_vote_and_the_correction_shot():
 )
 def test_only_an_explicit_preview_on_a_pinned_tier2_is_a_preview(options, expected):
     assert is_tier2_sql_preview(options) is expected
+
+
+DATABRICKS = {
+    "sourceId": "ds-dbx",
+    "sourceSubType": "DATABRICKS_SQL_WAREHOUSE",
+    "athenaDataCatalogName": "dbxcatalog_1a2b",
+    "discoveredSchemas": ["sales"],
+    "configuration": '{"databricksCatalog": "ppm_sim", "databaseName": "sales"}',
+}
+
+
+class Registry:
+    """The two source-registry reads the native preview makes."""
+
+    def __init__(self, records=None, error=None):
+        self.records, self.error = records or {}, error
+
+    async def get_source(self, namespace, data_source_id):
+        if self.error:
+            raise self.error
+        return self.records.get(data_source_id, {})
+
+    parse_configuration = staticmethod(SourcesRegistry.parse_configuration)
+
+
+def dbx_generated(sql='SELECT id FROM "dbxcatalog_1a2b"."sales".orders', table_sources=None):
+    return NLtoSQLResult(
+        sql=sql, confidence=0.9, data_source_id="ds-dbx", table_sources=table_sources or {"orders": "ds-dbx"}
+    )
+
+
+async def test_a_databricks_preview_also_returns_the_native_statement():
+    service, _, nothing_read = harness(generated=dbx_generated(), sources=Registry({"ds-dbx": DATABRICKS}))
+    result = (await service.resolve(request())).result
+
+    # queryUsed stays what COA itself would run; the native form is beside it.
+    assert "dbxcatalog_1a2b" in result.query_used
+    native = result.metadata["nativeTranspile"]
+    assert {k: native[k] for k in ("applied", "dialect", "catalog", "dataSourceId", "engine")} == {
+        "applied": True,
+        "dialect": "databricks",
+        "catalog": "ppm_sim",
+        "dataSourceId": "ds-dbx",
+        "engine": "DATABRICKS_SQL_WAREHOUSE",
+    }
+    assert sqlglot.parse_one(native["sql"], read="databricks") == sqlglot.parse_one(
+        "SELECT id FROM ppm_sim.sales.orders", read="databricks"
+    )
+    nothing_read()
+
+
+async def test_a_cross_source_preview_claims_no_native_statement():
+    generated = dbx_generated(
+        sql="SELECT o.id FROM orders o JOIN customers c ON o.cid = c.id",
+        table_sources={"orders": "ds-dbx", "customers": "ds-pg"},
+    )
+    postgres = {
+        "sourceId": "ds-pg",
+        "sourceSubType": "JDBC_DATABASE",
+        "athenaDataCatalogName": "pgcatalog_3c4d",
+        "discoveredSchemas": ["public"],
+        "configuration": "{}",
+    }
+    service, _, _ = harness(generated=generated, sources=Registry({"ds-dbx": DATABRICKS, "ds-pg": postgres}))
+    result = (await service.resolve(request())).result
+    assert result.metadata["nativeTranspile"] == {"applied": False, "reason": "cross_source"}
+
+
+async def test_a_failed_source_lookup_refuses_only_the_native_form():
+    service, _, nothing_read = harness(generated=dbx_generated(), sources=Registry(error=RuntimeError("ddb")))
+    result = (await service.resolve(request())).result
+    assert result.query_used
+    assert result.metadata["nativeTranspile"] == {"applied": False, "reason": "source_lookup_failed"}
+    nothing_read()
+
+
+async def test_no_native_statement_without_schema_rights():
+    service, _, _ = harness(generated=dbx_generated(), sources=Registry({"ds-dbx": DATABRICKS}), view_schema=False)
+    result = (await service.resolve(request())).result
+    assert result.metadata == {"preview": "first-generated"}
+
+
+def test_a_stored_preview_shows_no_source_metadata_without_schema_rights():
+    from coa_serve.models import ConfidenceScore, QueryResult
+    from coa_serve.schema_visibility import SchemaVisibility, scrub_query_result
+
+    metadata = {
+        "preview": "first-generated",
+        "tables": ["orders"],
+        "nativeTranspile": {"applied": True, "sql": "SELECT id FROM ppm_sim.sales.orders"},
+    }
+    result = QueryResult(
+        tier=2, query_used=SQL, confidence=ConfidenceScore(score=0.9), trace=[], metadata=dict(metadata)
+    )
+    scrubbed = scrub_query_result(result, SchemaVisibility(source=False, ontology=True))
+    assert scrubbed.metadata["tables"] == [] and scrubbed.metadata["nativeTranspile"] == []

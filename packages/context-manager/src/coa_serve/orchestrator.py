@@ -3403,6 +3403,7 @@ class Orchestrator:
                 "dialect": result.dialect,
                 "dataSourceId": result.data_source_id,
                 "tables": tables_visible_to(SQLFirewall.referenced_tables(result.sql), profile),
+                **({"nativeTranspile": result.native_transpile} if result.native_transpile is not None else {}),
             },
         )
 

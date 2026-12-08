@@ -136,6 +136,9 @@ class StrategyResult:
     preview: bool = False
     # SQL dialect ``sql`` is written in. Set on a preview, where the caller runs it.
     dialect: str = ""
+    # Preview only: the statement in its source engine's own dialect, or why not
+    # (see tier2/nl_to_sql/native_transpile.py). None when not computed.
+    native_transpile: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)

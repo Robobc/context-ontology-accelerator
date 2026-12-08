@@ -46,7 +46,12 @@ Options:
   permits the SPARQL artifact. A Tier 2 preview (`tierOverride: 2`) returns the first
   SQL the model wrote, after the same firewall and grant checks as execution, so a
   caller refused the query is refused its preview. With the SQL it returns
-  `metadata.dialect`, `metadata.dataSourceId` and `metadata.tables`. It asks NL-to-SQL
+  `metadata.dialect`, `metadata.dataSourceId` and `metadata.tables`, plus
+  `metadata.nativeTranspile`: for a statement on a single Databricks SQL warehouse source,
+  `{applied: true, sql, dialect: "databricks", catalog, dataSourceId, engine}` is the same
+  statement addressed to the Unity Catalog catalog, for a caller that runs it on the
+  warehouse itself; otherwise `{applied: false, reason}` (for example `cross_source`,
+  `engine_not_transpilable`, `source_catalog_mismatch`). It asks NL-to-SQL
   only, skips the vote and the correction shot (both need executed rows), and never
   falls through to another strategy or to Tier 3: when no statement can be returned,
   `metadata.previewReason` says why. The checks made on the statement sent to the

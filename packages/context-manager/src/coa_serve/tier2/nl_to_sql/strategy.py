@@ -80,6 +80,7 @@ from ..table_qualifier import (
 )
 from ..tools import OntologyGraphTool
 from ..unmapped_terms import CANNOT_ANSWER, DECLINED
+from .native_transpile import to_native
 from .sql_generator import (
     DEFAULT_EVIDENCE_PROMPT_CHARS,
     NLtoSQLResult,
@@ -1037,6 +1038,7 @@ class NLtoSQLStrategy:
         if prepared is None:
             return None
         trace.record(StepId.T2_SQL_EXECUTE, "skipped", 0, detail="preview: statement returned without execution")
+        prepared_dialect = getattr(prepared, "dialect", "") or dialect
         return StrategyResult(
             sql=prepared.sql,
             rows=[],
@@ -1050,8 +1052,45 @@ class NLtoSQLStrategy:
             preview=True,
             # A sealed governed plan carries its engine's dialect; otherwise the
             # dialect the writer was asked for.
-            dialect=getattr(prepared, "dialect", "") or dialect,
+            dialect=prepared_dialect,
+            native_transpile=await self._native_preview(prepared.sql, prepared_dialect, nl_result, namespace),
         )
+
+    async def _native_preview(
+        self, sql: str, dialect: str, nl_result: NLtoSQLResult, namespace: str
+    ) -> dict[str, object]:
+        """The previewed statement in its source engine's own dialect, when that is provably safe.
+
+        A caller that runs the statement itself on a federated source (a Databricks
+        SQL warehouse) cannot use the Athena form. :func:`to_native` rewrites it for
+        a single verified source and refuses, with a reason, everything else. A
+        failed source lookup is a refusal too; it never fails the preview.
+        """
+        routing = sql_table_routing(sql, nl_result.table_sources, nl_result.table_candidates, dialect=dialect)
+        source_ids = sorted({e["datasourceId"] for e in routing.values() if e.get("datasourceId")})
+        sources: dict[str, dict] = {}
+        registry = self._sources
+        if registry is not None and hasattr(registry, "get_source") and hasattr(registry, "parse_configuration"):
+            try:
+                for ds_id in source_ids:
+                    record = await registry.get_source(namespace, ds_id)
+                    if record:
+                        sources[ds_id] = {**record, "configuration": registry.parse_configuration(record)}
+            except Exception as exc:  # the preview stays; only the native form is refused
+                logger.warning("native_preview_source_lookup_failed", error=type(exc).__name__)
+                return {"applied": False, "reason": "source_lookup_failed"}
+        result = to_native(sql, dialect=dialect, routing=routing, sources=sources)
+        if not result.applied:
+            return {"applied": False, "reason": result.reason}
+        source = sources[source_ids[0]]
+        return {
+            "applied": True,
+            "sql": result.sql,
+            "dialect": result.dialect,
+            "catalog": result.catalog,
+            "dataSourceId": source_ids[0],
+            "engine": str(source.get("sourceSubType") or ""),
+        }
 
     async def _zero_row_correction_feedback(
         self,

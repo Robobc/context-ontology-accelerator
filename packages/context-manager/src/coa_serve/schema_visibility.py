@@ -63,7 +63,9 @@ logger = structlog.get_logger(__name__)
 SCHEMA_BLIND: ContextVar[bool] = ContextVar("schema_blind", default=False)
 
 # QueryResult.metadata keys that list physical source tables.
-_SOURCE_METADATA_KEYS = ("retrieved_tables", "expanded_tables")
+# ``tables`` and ``nativeTranspile`` (which carries Databricks SQL) come from a Tier-2
+# preview; a stored turn read later by a caller without viewSource must not show them.
+_SOURCE_METADATA_KEYS = ("retrieved_tables", "expanded_tables", "tables", "nativeTranspile")
 
 
 @dataclass(frozen=True)
